@@ -146,8 +146,36 @@ class ComfyUI_HTTP_Handler(http.server.SimpleHTTPRequestHandler):
 
 # --- Server Setup ---
 if __name__ == '__main__':
+    from pyngrok import ngrok, conf
+    import sys
+
+    # Set up ngrok configuration with your authtoken if not already configured
+    # Replace 'YOUR_NGROK_AUTHTOKEN' with your actual token from https://dashboard.ngrok.com/get-started/your-authtoken
+    # You can also set this via the command line: ngrok config add-authtoken <YOUR_TOKEN>
+    # conf.get_default().auth_token = "YOUR_NGROK_AUTHTOKEN"
+
     with socketserver.TCPServer(("", PORT), ComfyUI_HTTP_Handler) as httpd:
         print(f"Serving on port {PORT}")
         print(f"Access the web app at http://localhost:{PORT}")
+        
+        try:
+            # Open an HTTP tunnel on the specified port
+            public_url = ngrok.connect(PORT, "http")
+            print(f" * ngrok tunnel available at: {public_url}")
+        except Exception as e:
+            print(f"Error starting ngrok: {e}")
+            print("Please ensure the ngrok agent is installed and your authtoken is configured.")
+            print("You can download ngrok from https://ngrok.com/download")
+            print("And configure your authtoken with 'ngrok config add-authtoken <YOUR_TOKEN>'")
+            # sys.exit(1) # Uncomment if you want the server to exit if ngrok fails
+
         print(f"Ensure ComfyUI is running and accessible at http://{COMFYUI_ADDRESS}")
-        httpd.serve_forever()
+        
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            # Disconnect from ngrok when the server is shut down
+            ngrok.disconnect()
+            print("\nngrok tunnel closed. Server shutting down.")
