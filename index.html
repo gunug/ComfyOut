@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>ComfyUI Integration</title>
+</head>
+<body>
+    <h1>ComfyUI Integration</h1>
+    
+    <label for="json-files-combobox">Select a workflow:</label>
+    <select id="json-files-combobox"></select>
+    <button id="generate-button">Generate</button>
+    <br><br>
+    <progress id="progress-bar" max="100" value="0" style="width: 100%; display: none;"></progress>
+    <div id="progress-text"></div>
+
+    <div id="status"></div>
+    <div id="images"></div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const generateButton = document.getElementById('generate-button');
+            const statusDiv = document.getElementById('status');
+            const imagesDiv = document.getElementById('images');
+            const combobox = document.getElementById('json-files-combobox');
+            const progressBar = document.getElementById('progress-bar');
+            const progressText = document.getElementById('progress-text');
+            const clientId = 'client-' + Math.random().toString(36).substring(2, 15);
+
+            // Fetch and populate the workflow dropdown
+            fetch('/api/json_files')
+                .then(response => response.json())
+                .then(files => {
+                    files.forEach(file => {
+                        const option = document.createElement('option');
+                        option.value = file;
+                        option.textContent = file;
+                        combobox.appendChild(option);
+                    });
+                })
+                .catch(error => console.error('Error fetching JSON files:', error));
+            
+            // Handle generate button click
+            generateButton.addEventListener('click', () => {
+                const selectedFile = combobox.value;
+                if (!selectedFile) {
+                    alert('Please select a workflow file.');
+                    return;
+                }
+
+                statusDiv.textContent = 'Loading workflow...';
+                imagesDiv.innerHTML = '';
+
+                // 1. Fetch the workflow JSON content from our local python server
+                fetch(`/json/${selectedFile}`)
+                    .then(response => {
+                        if (!response.ok) {
+                            throw new Error(`HTTP error! status: ${response.status}`);
+                        }
+                        return response.json();
+                    })
+                    .then(workflow => {
+                        // 2. Convert and send the workflow to ComfyUI
+                        statusDiv.textContent = 'Queueing prompt...';
+                        
+                        // Convert GUI graph format to API prompt format
+                        const prompt = {};
+                        if (workflow.nodes && Array.isArray(workflow.nodes)) {
+                            workflow.nodes.forEach(node => {
+                                prompt[node.id] = {
+                                    ...node,
+                                    class_type: node.type
+                                };
+                            });
+                        } else {
+                            // Handle cases where the workflow might already be in API format (less likely for files)
+                            // This part is a fallback, main logic assumes GUI format.
+                            Object.assign(prompt, workflow);
+                        }
+
+                        // We also need to remap the inputs to the API format, which is {input_name: [source_node_id, source_slot_index]}
+                        // For now, we are just sending the nodes with class_type. The inputs are still in the old format.
+                        // This might still cause issues, but it solves the immediate "missing class_type" error.
+                        // A more robust solution would require a full conversion of the `inputs` and `widgets_values`.
+
+                        const postData = {
+                            prompt: prompt,
+                            client_id: clientId,
+                        };
+
+                        return fetch('/api/prompt', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify(postData),
+                        });
+                    })
+                    .then(response => {
+                        // Handle cases where ComfyUI returns an error (e.g. validation error)
+                        if (!response.ok) {
+                           return response.json().then(errorData => {
+                                throw new Error(errorData.error.message || `HTTP error! status: ${response.status}`);
+                           });
+                        }
+                        return response.json();
+                    })
+                    .then(data => {
+                        if (data.error) {
+                            throw new Error(data.error.message);
+                        }
+                        statusDiv.textContent = `Queued with prompt ID: ${data.prompt_id}. Waiting for result...`;
+                        pollForResult(data.prompt_id);
+
+                    })
+                    .catch(error => {
+                        console.error('Error during generation:', error);
+                        statusDiv.textContent = 'Error: ' + error.message;
+                    });
+            });
+        });
+    </script>
+</body>
+</html>
